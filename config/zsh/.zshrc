@@ -35,6 +35,7 @@ export ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=40
 # =============================================================================
 # ZSH Functions
 # =============================================================================
+source "$XDG_CONFIG_HOME/zsh/colors.zsh"
 source "$XDG_CONFIG_HOME/zsh/aliases.zsh"
 source "$XDG_CONFIG_HOME/zsh/functions.zsh"
 source "$XDG_CONFIG_HOME/zsh/completion.zsh"
