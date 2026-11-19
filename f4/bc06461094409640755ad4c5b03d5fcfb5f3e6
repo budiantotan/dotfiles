@@ -1,0 +1,19 @@
+config/zsh/.zshrc
+  s_55b209c825223c::t_0ee277909e69d0 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.15",
+  "base_commit_sha": "f4bc06461094409640755ad4c5b03d5fcfb5f3e6",
+  "prompts": {},
+  "sessions": {
+    "s_55b209c825223c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "62adb352-6776-411c-9ad8-8953e2125868",
+        "model": "claude-opus-5"
+      },
+      "human_author": "budiantotan <22911816+budiantotan@users.noreply.github.com>"
+    }
+  }
+}
