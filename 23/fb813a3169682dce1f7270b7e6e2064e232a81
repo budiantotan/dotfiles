@@ -1,0 +1,14 @@
+config/mise/.config/mise/config.toml
+  h_0ad19c986b5299 2,4-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "23fb813a3169682dce1f7270b7e6e2064e232a81",
+  "prompts": {},
+  "humans": {
+    "h_0ad19c986b5299": {
+      "author": "budiantotan <22911816+budiantotan@users.noreply.github.com>"
+    }
+  }
+}
