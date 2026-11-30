@@ -1,0 +1,41 @@
+#!/bin/bash
+# Fallback, as brew services runs without these
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+SBAR_DIR="$XDG_DATA_HOME/sketchybar_lua"
+SBAR_BINARY="$SBAR_DIR/sketchybar.so"
+LUA_STAMP="$SBAR_DIR/lua.version" # the Lua version the module was built against
+CURRENT_LUA="$(lua -v 2>&1)"
+
+# Build SbarLua in a private temp directory and record which Lua it was built for
+build_sbarlua() {
+    local tmp
+    tmp="$(mktemp -d)" || return 1
+    if git clone --depth 1 https://github.com/FelixKratz/SbarLua.git "$tmp/SbarLua" &&
+        (cd "$tmp/SbarLua" && make install); then
+        printf '%s\n' "$CURRENT_LUA" >"$LUA_STAMP"
+        rm -rf "$tmp"
+        return 0
+    fi
+    rm -rf "$tmp"
+    return 1
+}
+
+if [ ! -f "$SBAR_BINARY" ]; then
+    echo "SbarLua not found, compiling..."
+    build_sbarlua || {
+        echo "SbarLua build failed" >&2
+        exit 1
+    }
+elif [ ! -f "$LUA_STAMP" ]; then
+    # Built before this check existed: trust it and start tracking
+    printf '%s\n' "$CURRENT_LUA" >"$LUA_STAMP"
+elif [ "$(cat "$LUA_STAMP")" != "$CURRENT_LUA" ]; then
+    # Lua was upgraded: a module built for the old one can fail to load
+    echo "Lua changed, rebuilding SbarLua..."
+    build_sbarlua || echo "SbarLua rebuild failed, keeping the existing build" >&2
+fi
+
+# Hand off control to the Lua runtime safely using "exec"
+exec lua "$XDG_CONFIG_HOME/sketchybar/init.lua"
