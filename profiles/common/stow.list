@@ -1,0 +1,23 @@
+# Stow packages (dirs in config/) linked on every machine
+bat
+bin
+borders
+brew
+btop
+colima
+eza
+fzf
+gh
+ghostty
+git
+home
+k9s
+karabiner
+lazygit
+mise
+omniwm
+sketchybar
+starship
+vscode
+yazi
+zsh

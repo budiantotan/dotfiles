@@ -28,5 +28,10 @@ export FZF_CTRL_T_OPTS="
   --preview-window='right,60%,border-left'
 "
 
-# Bind alt+c to ctrl+o
-bindkey '^O' fzf-cd-widget
+# Catppuccin Mocha (https://github.com/catppuccin/fzf), colours from zsh/colors.zsh
+export FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS
+  --color=bg+:#$CTP_SURFACE0,bg:#$CTP_BASE,spinner:#$CTP_ROSEWATER,hl:#$CTP_RED
+  --color=fg:#$CTP_TEXT,header:#$CTP_RED,info:#$CTP_MAUVE,pointer:#$CTP_ROSEWATER
+  --color=marker:#$CTP_LAVENDER,fg+:#$CTP_TEXT,prompt:#$CTP_MAUVE,hl+:#$CTP_RED
+  --color=selected-bg:#$CTP_SURFACE1,border:#$CTP_OVERLAY0,label:#$CTP_TEXT
+"

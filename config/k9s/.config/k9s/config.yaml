@@ -1,0 +1,6 @@
+# k9s: https://k9scli.io/topics/config/
+# Only overrides live here; k9s fills in its defaults. Cluster configs, logs and
+# screen dumps go to ~/Library/Application Support/k9s, outside this repo.
+k9s:
+  ui:
+    skin: catppuccin-mocha

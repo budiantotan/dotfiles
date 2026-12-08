@@ -1,7 +1,7 @@
 "$schema" = 'https://starship.rs/config-schema.json'
 
 add_newline = true
-palette = 'one_dark_pro_darker'
+palette = 'catppuccin_mocha'
 right_format = '$time'
 
 [character]
@@ -22,9 +22,6 @@ time_format = '%I:%M %p'
 # =============================================================================
 [aws]
 symbol = " "
-
-[direnv]
-symbol = " "
 
 [directory]
 read_only = " 󰌾"
@@ -73,20 +70,32 @@ symbol = " "
 
 
 # =============================================================================
-# Color palettes
+# Color palette: Catppuccin Mocha (https://github.com/catppuccin/starship)
 # =============================================================================
-[palettes.one_dark_pro_darker]
-background = "#23272e"
-surface = "#1e2227"
-darkest = "#181a1f"
-foreground = "#abb2bf"
-comment = "#5c6370"
-muted = "#7f848e"
-red = "#e06c75"
-error = "#c24038"
-orange = "#d19a66"
-yellow = "#e5c07b"
-green = "#98c379"
-cyan = "#56b6c2"
-blue = "#61afef"
-purple = "#c678dd"
+[palettes.catppuccin_mocha]
+rosewater = "#f5e0dc"
+flamingo = "#f2cdcd"
+pink = "#f5c2e7"
+mauve = "#cba6f7"
+red = "#f38ba8"
+maroon = "#eba0ac"
+peach = "#fab387"
+yellow = "#f9e2af"
+green = "#a6e3a1"
+teal = "#94e2d5"
+sky = "#89dceb"
+sapphire = "#74c7ec"
+blue = "#89b4fa"
+lavender = "#b4befe"
+text = "#cdd6f4"
+subtext1 = "#bac2de"
+subtext0 = "#a6adc8"
+overlay2 = "#9399b2"
+overlay1 = "#7f849c"
+overlay0 = "#6c7086"
+surface2 = "#585b70"
+surface1 = "#45475a"
+surface0 = "#313244"
+base = "#1e1e2e"
+mantle = "#181825"
+crust = "#11111b"

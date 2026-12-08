@@ -1,4 +1,4 @@
-# Homebrew Hardened Security Configurations
+# Homebrew hardening and noise reduction (see `man brew`, ENVIRONMENT)
 export HOMEBREW_NO_ANALYTICS=1
 export HOMEBREW_NO_INSECURE_REDIRECT=1
-export HOMEBREW_ASK_FOR_DEPENDENCY_PLAN=1
+export HOMEBREW_NO_ENV_HINTS=1

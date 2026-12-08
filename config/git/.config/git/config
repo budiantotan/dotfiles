@@ -1,0 +1,92 @@
+# Shared git config, stowed to ~/.config/git/config.
+# Git reads this before ~/.gitconfig, which holds machine-local settings
+# (identity, signing) and wins on conflict. `git config --global` writes to
+# ~/.gitconfig, never here. Global excludes: ~/.config/git/ignore.
+
+[core]
+    editor = vim
+    pager = delta
+
+[init]
+    defaultBranch = main
+
+[fetch]
+    prune = true
+
+[pull]
+    rebase = true                   # rebase instead of merge on every pull
+
+[push]
+    autoSetupRemote = true          # first push creates the upstream, no --set-upstream
+    followTags = true               # push annotated tags that point at pushed commits
+
+[rebase]
+    autoStash = true                # stash/unstash dirty work around a rebase
+    autoSquash = true               # apply fixup!/squash! commits in rebase -i
+    updateRefs = true               # move stacked branches along with a rebase
+
+[rerere]
+    enabled = true                  # remember conflict resolutions and replay them
+    autoUpdate = true
+
+[commit]
+    verbose = true                  # show the diff in the commit message editor
+
+[branch]
+    sort = -committerdate           # `git branch`: most recently used first
+
+[tag]
+    sort = -version:refname         # `git tag`: newest version first
+
+[column]
+    ui = auto
+
+[help]
+    autocorrect = prompt            # offer to run the command you mistyped
+
+# --- Diff & merge -------------------------------------------------------------
+[diff]
+    tool = vscode
+    colorMoved = default
+    algorithm = histogram           # clearer diffs for moved/reordered code
+
+[merge]
+    tool = vscode
+    conflictStyle = zdiff3
+
+[difftool "vscode"]
+    cmd = code --wait --diff $LOCAL $REMOTE
+
+[mergetool "vscode"]
+    cmd = code --wait $MERGED
+
+[difftool "meld"]
+    cmd = open -W -a Meld --args \"$LOCAL\" \"$REMOTE\"
+    trustExitCode = true
+
+[mergetool "meld"]
+    cmd = open -W -a Meld --args \"$LOCAL\" \"$MERGED\" \"$REMOTE\" --output \"$MERGED\"
+    trustExitCode = true
+
+# git difftool -t difftastic
+[difftool "difftastic"]
+    cmd = difft \"$LOCAL\" \"$REMOTE\"
+
+[pager]
+    difftool = true
+
+# --- delta: pager for diff, log, show, blame and `add -p` ---------------------
+[interactive]
+    diffFilter = delta --color-only
+
+[delta]
+    navigate = true                 # n / N jump between files
+    line-numbers = true
+    syntax-theme = Catppuccin Mocha
+
+# --- Aliases --------------------------------------------------------------------
+[alias]
+    # Structural diffs with difftastic (bypass delta for these)
+    dft = -c diff.external=difft diff
+    dlog = -c diff.external=difft log -p --ext-diff
+    dshow = -c diff.external=difft show --ext-diff

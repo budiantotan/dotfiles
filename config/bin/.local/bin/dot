@@ -1,0 +1,681 @@
+#!/usr/bin/env bash
+# dot — day-2 helpers for ~/dotfiles (macOS).
+# Only multi-step operations live here; use git/brew directly for everything else.
+set -euo pipefail
+
+DOTFILES="${DOTFILES:-$HOME/dotfiles}"
+STOW_DIR="$DOTFILES/config"
+PROFILES_DIR="$DOTFILES/profiles"
+# Machine-only packages (e.g. internal tools): gitignored via *.local, like .env.
+LOCAL_BREWFILE="$DOTFILES/Brewfile.local"
+BACKUP_ROOT="$HOME/.dotfiles-backup"
+DRY_RUN=0
+
+# Stow runs with --no-folding: it creates real directories and links each file,
+# so files an app writes next to its config (caches, state, tokens) never land in
+# the repo. Packages listed here are the exception and get one directory symlink.
+# Karabiner needs it: it replaces karabiner.json atomically, which would turn a
+# per-file link into a plain file.
+FOLD_PACKAGES="karabiner"
+
+# -----------------------------------------------------------------------------
+# Output helpers
+# -----------------------------------------------------------------------------
+if [[ -t 1 ]]; then
+    C_RED=$'\033[31m' C_GRN=$'\033[32m' C_YLW=$'\033[33m' C_BLU=$'\033[34m' C_DIM=$'\033[2m' C_RST=$'\033[0m'
+else
+    C_RED='' C_GRN='' C_YLW='' C_BLU='' C_DIM='' C_RST=''
+fi
+info() { printf '%s==>%s %s\n' "$C_BLU" "$C_RST" "$*"; }
+ok()   { printf '%s✓%s %s\n' "$C_GRN" "$C_RST" "$*"; }
+warn() { printf '%s!%s %s\n' "$C_YLW" "$C_RST" "$*" >&2; }
+die()  { printf '%s✗%s %s\n' "$C_RED" "$C_RST" "$*" >&2; exit 1; }
+dim()  { printf '%s%s%s\n' "$C_DIM" "$*" "$C_RST"; }
+
+# Run a command, or print it when --dry-run is active.
+run() {
+    if (( DRY_RUN )); then
+        dim "[dry-run] $*"
+    else
+        "$@"
+    fi
+}
+
+# Prompt on the terminal even when stdin is redirected. $1 = prompt, $2 = default.
+ask() {
+    local reply=""
+    if (exec </dev/tty) 2>/dev/null; then
+        read -r -p "$1" reply </dev/tty || reply=""
+    elif [[ ! -t 0 ]]; then
+        # No controlling terminal (e.g. piped/automated): read the answer from stdin.
+        printf '%s' "$1" >&2
+        read -r reply || reply=""
+        printf '%s\n' "$reply" >&2
+    fi
+    printf '%s' "${reply:-$2}"
+}
+
+confirm() {
+    local reply
+    reply="$(ask "$1 [y/N] " "n")"
+    [[ "$reply" == [yY] || "$reply" == [yY][eE][sS] ]]
+}
+
+# -----------------------------------------------------------------------------
+# Environment
+# -----------------------------------------------------------------------------
+load_env() {
+    [[ -d "$DOTFILES/.git" ]] || die "Dotfiles repo not found at $DOTFILES (set DOTFILES to override)."
+    local env_file="$DOTFILES/.env"
+    [[ -f "$env_file" ]] || die "No $env_file. Run install.sh, or: echo DOTFILES_PROFILE=<profile> > $env_file"
+
+    # Parse instead of sourcing, so .env can never execute code.
+    DOTFILES_PROFILE="$(sed -n 's/^DOTFILES_PROFILE=//p' "$env_file" | tail -n1 | tr -d '"'"'"' ')"
+    [[ -n "$DOTFILES_PROFILE" ]] || die "DOTFILES_PROFILE is not set in $env_file."
+    [[ "$DOTFILES_PROFILE" != "common" ]] || die "'common' is shared by all profiles; pick a real profile in $env_file."
+    [[ -d "$PROFILES_DIR/$DOTFILES_PROFILE" ]] || die "Profile '$DOTFILES_PROFILE' not found in $PROFILES_DIR."
+
+    command -v stow >/dev/null || die "GNU stow is not installed (brew install stow)."
+}
+
+profile_files() { # $1 = Brewfile | stow.list
+    printf '%s\n' "$PROFILES_DIR/common/$1" "$PROFILES_DIR/$DOTFILES_PROFILE/$1"
+    if [[ "$1" == "Brewfile" ]]; then
+        printf '%s\n' "$LOCAL_BREWFILE"
+    fi
+}
+
+# Brewfile path for a scope: common | <profile> | local
+brewfile_for_scope() {
+    if [[ "$1" == "local" ]]; then
+        printf '%s\n' "$LOCAL_BREWFILE"
+    else
+        printf '%s\n' "$PROFILES_DIR/$1/Brewfile"
+    fi
+}
+
+brewfile_label() { # short display name for a Brewfile path
+    if [[ "$1" == "$LOCAL_BREWFILE" ]]; then
+        printf 'Brewfile.local (this machine, not in git)\n'
+    else
+        printf '%s\n' "${1#"$DOTFILES"/}"
+    fi
+}
+
+# Unique, comment-free package names from common + current profile stow lists.
+stow_packages() {
+    local f
+    while IFS= read -r f; do
+        [[ -f "$f" ]] && sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$f"
+    done < <(profile_files stow.list) | awk '!seen[$0]++'
+}
+
+list_has() { # $1 = list file, $2 = package
+    [[ -f "$1" ]] && sed -e 's/#.*//' -e 's/[[:space:]]//g' "$1" | grep -qxF "$2"
+}
+
+list_add() {
+    list_has "$1" "$2" && return 0
+    run sh -c 'printf "%s\n" "$2" >> "$1"' _ "$1" "$2"
+}
+
+list_remove() {
+    list_has "$1" "$2" || return 0
+    local tmp
+    tmp="$(mktemp)"
+    awk -v pkg="$2" '{ line=$0; sub(/#.*/, "", line); gsub(/[[:space:]]/, "", line); if (line != pkg) print }' "$1" >"$tmp"
+    if (( DRY_RUN )); then
+        dim "[dry-run] remove '$2' from $1"
+        rm -f "$tmp"
+    else
+        mv "$tmp" "$1"
+    fi
+}
+
+# Ask which list (common or current profile) a new entry belongs to.
+# Prints the chosen directory name; honours --common / --profile flags via $1.
+choose_scope() {
+    local preset="${1:-}" what="$2" reply
+    case "$preset" in
+        common)  echo common; return ;;
+        profile) echo "$DOTFILES_PROFILE"; return ;;
+    esac
+    reply="$(ask "Track $what in [c]ommon or [p]rofile ($DOTFILES_PROFILE)? [p] " "p")"
+    case "$reply" in
+        c|C) echo common ;;
+        *)   echo "$DOTFILES_PROFILE" ;;
+    esac
+}
+
+abspath() { # absolute path without resolving the final symlink
+    local dir base
+    dir="$(cd "$(dirname "$1")" && pwd -P)" || return 1
+    base="$(basename "$1")"
+    printf '%s/%s\n' "$dir" "$base"
+}
+
+realpath_of() { # fully resolved path (macOS 12.3+ readlink supports -f)
+    readlink -f "$1" 2>/dev/null || abspath "$1"
+}
+
+is_inside() { # $1 path, $2 dir
+    [[ "$1" == "$2" || "$1" == "$2/"* ]]
+}
+
+stow_cmd() { # stow with repo dir/target fixed; extra args (flags, packages) passed through
+    local arg fold=(--no-folding)
+    for arg in "$@"; do
+        case " $FOLD_PACKAGES " in
+            *" $arg "*) fold=() ;;
+        esac
+    done
+    stow --dir="$STOW_DIR" --target="$HOME" --ignore='\.DS_Store' ${fold[@]+"${fold[@]}"} "$@"
+}
+
+# -----------------------------------------------------------------------------
+# dot adopt
+# -----------------------------------------------------------------------------
+infer_pkg_name() { # $1 = path relative to $HOME
+    local rel="$1" name
+    case "$rel" in
+        .config/*) name="${rel#.config/}"; name="${name%%/*}" ;;
+        *)         name="${rel%%/*}" ;;
+    esac
+    name="${name#.}"          # .wezterm.lua -> wezterm.lua
+    name="${name%%.*}"        # wezterm.lua  -> wezterm
+    [[ "$name" == *rc && "$name" != rc ]] && name="${name%rc}"   # zshrc -> zsh
+    printf '%s\n' "$name"
+}
+
+cmd_adopt() {
+    local pkg_override="" scope_preset="" paths=()
+    while (( $# )); do
+        case "$1" in
+            --as)       [[ -n "${2:-}" ]] || die "--as needs a package name"; pkg_override="$2"; shift 2 ;;
+            --as=*)     pkg_override="${1#--as=}"; shift ;;
+            --common)   scope_preset=common; shift ;;
+            --profile)  scope_preset=profile; shift ;;
+            --dry-run)  DRY_RUN=1; shift ;;
+            -h|--help)  usage_adopt; return ;;
+            -*)         die "Unknown option: $1" ;;
+            *)          paths+=("$1"); shift ;;
+        esac
+    done
+    (( ${#paths[@]} )) || { usage_adopt; exit 1; }
+    load_env
+
+    if [[ -n "$pkg_override" && ! "$pkg_override" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        die "Invalid package name '$pkg_override' (allowed: letters, digits, . _ -)."
+    fi
+
+
+    local src abs rel pkg dest touched_pkgs=()
+    for src in "${paths[@]}"; do
+        [[ -e "$src" || -L "$src" ]] || die "$src does not exist."
+        abs="$(abspath "$src")"
+        is_inside "$abs" "$HOME" && [[ "$abs" != "$HOME" ]] || die "$src is not inside \$HOME."
+        is_inside "$abs" "$DOTFILES" && die "$src is already inside the dotfiles repo."
+
+        if is_inside "$(realpath_of "$abs")" "$DOTFILES"; then
+            ok "$src is already managed by dotfiles; skipping."
+            continue
+        fi
+        [[ -L "$abs" ]] && die "$src is a symlink to somewhere else ($(readlink "$abs")); adopt its target instead."
+
+        rel="${abs#"$HOME"/}"
+        pkg="${pkg_override:-$(infer_pkg_name "$rel")}"
+        [[ -n "$pkg" ]] || die "Could not infer a package name for $src; pass --as <name>."
+        dest="$STOW_DIR/$pkg/$rel"
+        [[ -e "$dest" || -L "$dest" ]] && die "$dest already exists in the repo; resolve manually."
+
+        info "Adopting ~/$rel → config/$pkg/$rel"
+        run mkdir -p "$(dirname "$dest")"
+        run mv "$abs" "$dest"
+
+        if ! run stow_cmd --restow "$pkg"; then
+            warn "stow failed; moving ~/$rel back."
+            run mv "$dest" "$abs"
+            die "Adopt of $src rolled back."
+        fi
+        ok "Linked ~/$rel"
+
+        local seen=0 p
+        for p in "${touched_pkgs[@]+"${touched_pkgs[@]}"}"; do [[ "$p" == "$pkg" ]] && seen=1; done
+        (( seen )) || touched_pkgs+=("$pkg")
+    done
+
+    local scope
+    for pkg in "${touched_pkgs[@]+"${touched_pkgs[@]}"}"; do
+        if list_has "$PROFILES_DIR/common/stow.list" "$pkg" || list_has "$PROFILES_DIR/$DOTFILES_PROFILE/stow.list" "$pkg"; then
+            ok "'$pkg' already in a stow.list"
+            continue
+        fi
+        scope="$(choose_scope "$scope_preset" "stow package '$pkg'")"
+        list_add "$PROFILES_DIR/$scope/stow.list" "$pkg"
+        ok "Added '$pkg' to profiles/$scope/stow.list"
+    done
+
+    for pkg in "${touched_pkgs[@]+"${touched_pkgs[@]}"}"; do
+        git -C "$DOTFILES" status --short -- "config/$pkg" profiles
+    done
+    return 0
+}
+
+# -----------------------------------------------------------------------------
+# dot remove
+# -----------------------------------------------------------------------------
+cmd_remove() {
+    local keep=0 assume_yes=0 pkg=""
+    while (( $# )); do
+        case "$1" in
+            --keep)     keep=1; shift ;;
+            -y|--yes)   assume_yes=1; shift ;;
+            --dry-run)  DRY_RUN=1; shift ;;
+            -h|--help)  usage_remove; return ;;
+            -*)         die "Unknown option: $1" ;;
+            *)          [[ -z "$pkg" ]] || die "Remove one package at a time."; pkg="$1"; shift ;;
+        esac
+    done
+    [[ -n "$pkg" ]] || { usage_remove; exit 1; }
+    load_env
+
+    [[ "$pkg" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid package name '$pkg'."
+    local pkg_dir="$STOW_DIR/$pkg"
+    [[ -d "$pkg_dir" ]] || die "No package config/$pkg."
+    [[ "$pkg" == "bin" ]] && warn "Removing 'bin' also removes the dot command from your PATH."
+
+    # Pre-flight: every target must be absent or already point into this package.
+    local f rel target conflicts=()
+    while IFS= read -r f; do
+        rel="${f#"$pkg_dir"/}"
+        target="$HOME/$rel"
+        if [[ -e "$target" || -L "$target" ]] && [[ "$(realpath_of "$target")" != "$(realpath_of "$f")" ]]; then
+            # shellcheck disable=SC2088  # literal "~/" is for display only
+            conflicts+=("~/$rel")
+        fi
+    done < <(find "$pkg_dir" \( -type f -o -type l \) ! -name '.DS_Store')
+    if (( ${#conflicts[@]} )); then
+        printf '  %s\n' "${conflicts[@]}" >&2
+        die "These targets exist and are not managed by config/$pkg; resolve them first."
+    fi
+
+    if (( keep )); then
+        info "Unlinking '$pkg' on this machine; files stay in the repo and are copied back to ~."
+    else
+        info "Removing '$pkg' from dotfiles; files are copied back to ~ and deleted from the repo."
+        (( assume_yes || DRY_RUN )) || confirm "Delete config/$pkg from the repo?" || die "Aborted."
+    fi
+
+    run stow_cmd --delete "$pkg"
+    ok "Unlinked config/$pkg"
+
+    # Restore real copies so the app keeps working. -n: never clobber.
+    run cp -Rpn "$pkg_dir/." "$HOME/"
+    ok "Restored files into ~"
+
+    local list
+    if (( keep )); then
+        list_remove "$PROFILES_DIR/$DOTFILES_PROFILE/stow.list" "$pkg"
+        if list_has "$PROFILES_DIR/common/stow.list" "$pkg"; then
+            warn "'$pkg' is in profiles/common/stow.list, so 'dot apply' will link it again."
+            if (( DRY_RUN )) || confirm "Remove it from common (affects every machine)?"; then
+                list_remove "$PROFILES_DIR/common/stow.list" "$pkg"
+            fi
+        fi
+    else
+        for list in "$PROFILES_DIR"/*/stow.list; do
+            list_remove "$list" "$pkg"
+        done
+        run rm -rf "$pkg_dir"
+        ok "Deleted config/$pkg"
+    fi
+
+    git -C "$DOTFILES" status --short -- "config/$pkg" profiles
+}
+
+# -----------------------------------------------------------------------------
+# dot apply
+# -----------------------------------------------------------------------------
+# Move real files that block stow into a timestamped backup, preserving paths.
+backup_conflicts() { # $1 = package
+    local out target backup_dir moved=0
+    out="$(stow_cmd --no --restow "$1" 2>&1 || true)"
+    backup_dir="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
+    while IFS= read -r target; do
+        [[ -n "$target" ]] || continue
+        [[ -e "$HOME/$target" || -L "$HOME/$target" ]] || continue
+        run mkdir -p "$backup_dir/$(dirname "$target")"
+        run mv "$HOME/$target" "$backup_dir/$target"
+        warn "Backed up ~/$target → ${backup_dir/#$HOME/~}/$target"
+        moved=1
+    done < <(printf '%s\n' "$out" | sed -n \
+        -e 's/.*over existing target \(.*\) since .*/\1/p' \
+        -e 's/.*existing target is neither a link nor a directory: \(.*\)/\1/p' \
+        -e 's/.*existing target is not owned by stow: \(.*\)/\1/p')
+    return $(( moved ? 0 : 1 ))
+}
+
+cmd_apply() {
+    local skip_brew=0
+    while (( $# )); do
+        case "$1" in
+            --dry-run)    DRY_RUN=1; shift ;;
+            --no-brew)    skip_brew=1; shift ;;
+            -h|--help)    usage_apply; return ;;
+            *)            die "Unknown option: $1" ;;
+        esac
+    done
+    load_env
+    info "Profile: $DOTFILES_PROFILE"
+
+    # 1. Packages
+    if (( ! skip_brew )); then
+        command -v brew >/dev/null || die "Homebrew is not installed."
+        local bf
+        while IFS= read -r bf; do
+            [[ -f "$bf" ]] || continue
+            info "brew bundle $(brewfile_label "$bf")"
+            if (( DRY_RUN )); then
+                brew bundle check --no-upgrade --verbose --file="$bf" || true
+            else
+                brew bundle install --no-upgrade --file="$bf"
+            fi
+        done < <(profile_files Brewfile)
+    fi
+
+    # 2. Links
+    local pkg failed=()
+    while IFS= read -r pkg; do
+        if [[ ! -d "$STOW_DIR/$pkg" ]]; then
+            warn "stow.list entry '$pkg' has no config/$pkg; skipping."
+            failed+=("$pkg")
+            continue
+        fi
+        if stow_cmd --no --restow "$pkg" >/dev/null 2>&1; then
+            run stow_cmd --restow "$pkg"
+            ok "linked $pkg"
+        elif (( DRY_RUN )); then
+            warn "$pkg has conflicts:"
+            stow_cmd --no --restow "$pkg" 2>&1 | sed 's/^/    /' >&2 || true
+            failed+=("$pkg")
+        elif backup_conflicts "$pkg" && stow_cmd --restow "$pkg"; then
+            ok "linked $pkg (after backing up conflicts)"
+        else
+            warn "could not link $pkg:"
+            stow_cmd --no --restow "$pkg" 2>&1 | sed 's/^/    /' >&2 || true
+            failed+=("$pkg")
+        fi
+    done < <(stow_packages)
+
+    # 3. Git: a machine-local ~/.gitconfig must exist, otherwise
+    #    `git config --global` writes into the stowed (shared) config.
+    if [[ ! -e "$HOME/.gitconfig" ]]; then
+        run sh -c 'printf "%s\n" "# Machine-local git config: identity and signing (not in dotfiles)." "# Shared settings live in ~/.config/git/config (dotfiles: config/git)." > "$1"' _ "$HOME/.gitconfig"
+        warn "Created ~/.gitconfig. Set your identity: git config --global user.name/user.email"
+    fi
+    if [[ "$(git -C "$DOTFILES" config --local core.hooksPath || true)" != ".githooks" ]]; then
+        run git -C "$DOTFILES" config --local core.hooksPath .githooks
+        ok "Enabled repo hooks (.githooks: gitleaks pre-commit)"
+    fi
+
+    # 4. Runtimes
+    if command -v mise >/dev/null; then
+        info "mise install"
+        run mise install --yes
+    fi
+
+    if (( ${#failed[@]} )); then
+        die "Finished with problems in: ${failed[*]}"
+    fi
+    ok "Apply complete."
+}
+
+# -----------------------------------------------------------------------------
+# dot track
+# -----------------------------------------------------------------------------
+# Entries are "<type> <name>", type ∈ formula|cask|tap|vscode.
+TRACK_IGNORE_TAPS="homebrew/core homebrew/cask homebrew/bundle homebrew/cask-fonts homebrew/services"
+
+installed_entries() {
+    {
+        brew leaves --installed-on-request | sed 's/^/formula /'
+        brew list --cask -1 | sed 's/^/cask /'
+        brew tap | sed 's/^/tap /'
+        if command -v code >/dev/null; then
+            code --list-extensions 2>/dev/null | sed 's/^/vscode /'
+        fi
+    } | awk -v ignore="$TRACK_IGNORE_TAPS" '
+        BEGIN { n = split(ignore, a, " "); for (i = 1; i <= n; i++) skip["tap " a[i]] = 1 }
+        !skip[$0]'
+}
+
+# Tracked entries from common + profile Brewfiles, tagged with their file scope.
+# Output: "<type> <name> <scope>"
+tracked_entries() {
+    local f scope
+    while IFS= read -r f; do
+        [[ -f "$f" ]] || continue
+        if [[ "$f" == "$LOCAL_BREWFILE" ]]; then
+            scope="local"
+        else
+            scope="$(basename "$(dirname "$f")")"
+        fi
+        sed -n -E \
+            -e 's/^[[:space:]]*brew[[:space:]]+"([^"]+)".*/formula \1/p' \
+            -e 's/^[[:space:]]*cask[[:space:]]+"([^"]+)".*/cask \1/p' \
+            -e 's/^[[:space:]]*tap[[:space:]]+"([^"]+)".*/tap \1/p' \
+            -e 's/^[[:space:]]*vscode[[:space:]]+"([^"]+)".*/vscode \1/p' \
+            "$f" | sed "s/\$/ $scope/"
+    done < <(profile_files Brewfile)
+}
+
+# Normalise names so "user/tap/foo" matches "foo" for formulae/casks and
+# extension ids compare case-insensitively.
+norm_entry() {
+    awk '{
+        type = $1; name = $2
+        if (type == "formula" || type == "cask") { n = split(name, p, "/"); name = p[n] }
+        if (type == "vscode") name = tolower(name)
+        print type " " name
+    }'
+}
+
+brew_type_flag() { # bundle add/remove flag for an entry type
+    case "$1" in
+        cask)   echo "--cask" ;;
+        tap)    echo "--tap" ;;
+        vscode) echo "--vscode" ;;
+        *)      echo "--formula" ;;
+    esac
+}
+
+track_install() { # $1 type, $2 name
+    case "$1" in
+        formula) run brew install "$2" ;;
+        cask)    run brew install --cask "$2" ;;
+        tap)     run brew tap "$2" ;;
+        vscode)  run code --install-extension "$2" ;;
+    esac
+}
+
+track_uninstall() {
+    case "$1" in
+        formula) run brew uninstall "$2" ;;
+        cask)    run brew uninstall --cask "$2" ;;
+        tap)     run brew untap "$2" ;;
+        vscode)  run code --uninstall-extension "$2" ;;
+    esac
+}
+
+track_bundle() { # $1 add|remove, $2 scope, $3 type, $4 name
+    local file flag
+    file="$(brewfile_for_scope "$2")"
+    flag="$(brew_type_flag "$3")"
+    if [[ "$1" == add ]]; then
+        # bundle add has no --formula flag; formulae are its default.
+        [[ "$flag" == "--formula" ]] && flag=""
+        run brew bundle add --file="$file" ${flag:+"$flag"} "$4" >/dev/null
+    else
+        run brew bundle remove --file="$file" "$flag" "$4" >/dev/null
+    fi
+}
+
+cmd_track() {
+    local list_only=0
+    while (( $# )); do
+        case "$1" in
+            --list)     list_only=1; shift ;;
+            --dry-run)  DRY_RUN=1; shift ;;
+            -h|--help)  usage_track; return ;;
+            *)          die "Unknown option: $1" ;;
+        esac
+    done
+    load_env
+    command -v brew >/dev/null || die "Homebrew is not installed."
+
+    local installed tracked inst_norm track_norm
+    info "Collecting installed packages…"
+    installed="$(installed_entries | sort -u)"
+    tracked="$(tracked_entries | sort -u)"
+    inst_norm="$(printf '%s\n' "$installed" | norm_entry | sort -u)"
+    track_norm="$(printf '%s\n' "$tracked" | awk '{print $1" "$2}' | norm_entry | sort -u)"
+
+    local untracked=() missing=() line key
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        key="$(printf '%s\n' "$line" | norm_entry)"
+        grep -qxF "$key" <<<"$track_norm" || untracked+=("$line")
+    done <<<"$installed"
+
+    # Formula presence: any installed formula (dependencies included) counts.
+    local all_formulae
+    all_formulae="$(brew list --formula -1 | sed 's/^/formula /'; printf '%s\n' "$inst_norm" | grep -v '^formula ')"
+    all_formulae="$(printf '%s\n' "$all_formulae" | norm_entry | sort -u)"
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        key="$(printf '%s\n' "$line" | awk '{print $1" "$2}' | norm_entry)"
+        grep -qxF "$key" <<<"$all_formulae" || missing+=("$line")
+    done <<<"$tracked"
+
+    if (( ! ${#untracked[@]} && ! ${#missing[@]} )); then
+        ok "Everything installed is tracked, and everything tracked is installed."
+        return 0
+    fi
+
+    local type name scope reply
+    if (( ${#untracked[@]} )); then
+        info "Installed but not in any Brewfile (${#untracked[@]}):"
+        for line in "${untracked[@]}"; do
+            type="${line%% *}"; name="${line#* }"
+            if (( list_only )); then
+                printf '  %-8s %s\n' "$type" "$name"
+                continue
+            fi
+            reply="$(ask "  $(printf '%-8s %-40s' "$type" "$name") [c]ommon / [p]rofile ($DOTFILES_PROFILE) / [l]ocal / [s]kip / [u]ninstall? " "s")"
+            case "$reply" in
+                c|C) track_bundle add common "$type" "$name" && ok "    → profiles/common/Brewfile" ;;
+                p|P) track_bundle add "$DOTFILES_PROFILE" "$type" "$name" && ok "    → profiles/$DOTFILES_PROFILE/Brewfile" ;;
+                l|L) track_bundle add local "$type" "$name" && ok "    → $(brewfile_label "$LOCAL_BREWFILE")" ;;
+                u|U) track_uninstall "$type" "$name" && ok "    uninstalled" ;;
+                *)   dim "    skipped" ;;
+            esac
+        done
+    fi
+
+    if (( ${#missing[@]} )); then
+        info "In a Brewfile but not installed (${#missing[@]}):"
+        for line in "${missing[@]}"; do
+            read -r type name scope <<<"$line"
+            if (( list_only )); then
+                printf '  %-8s %-40s (%s)\n' "$type" "$name" "$scope"
+                continue
+            fi
+            reply="$(ask "  $(printf '%-8s %-40s' "$type" "$name") ($scope) [i]nstall / [r]emove from Brewfile / [s]kip? " "s")"
+            case "$reply" in
+                i|I) track_install "$type" "$name" && ok "    installed" ;;
+                r|R) track_bundle remove "$scope" "$type" "$name" && ok "    removed from $(brewfile_label "$(brewfile_for_scope "$scope")")" ;;
+                *)   dim "    skipped" ;;
+            esac
+        done
+    fi
+
+    (( list_only )) && return 1
+    git -C "$DOTFILES" status --short -- profiles
+    return 0
+}
+
+# -----------------------------------------------------------------------------
+# Help
+# -----------------------------------------------------------------------------
+usage_track() {
+    cat <<'EOF'
+dot track [--list] [--dry-run]
+  Reconcile installed formulae, casks, taps and VS Code extensions with the
+  common + profile Brewfiles.
+  untracked → [c]ommon / [p]rofile / [l]ocal (Brewfile.local, not in git) / [s]kip / [u]ninstall
+  missing   → [i]nstall / [r]emove from Brewfile / [s]kip
+  --list    only report drift (exit 1 if any), no prompts
+EOF
+}
+
+usage_adopt() {
+    cat <<'EOF'
+dot adopt <path>... [--as <pkg>] [--common|--profile] [--dry-run]
+  Move existing config(s) from $HOME into config/<pkg>/ and symlink them back.
+  Package name is inferred (~/.config/foo → foo, ~/.foorc → foo) unless --as is given.
+  New packages are added to a stow.list; you are asked which one unless a flag is given.
+EOF
+}
+
+usage_remove() {
+    cat <<'EOF'
+dot remove <pkg> [--keep] [--yes] [--dry-run]
+  Unlink config/<pkg> and copy its files back into $HOME as real files.
+  default  delete config/<pkg> and drop it from every stow.list
+  --keep   keep config/<pkg> in the repo; only stop linking it on this machine
+EOF
+}
+
+usage_apply() {
+    cat <<'EOF'
+dot apply [--dry-run] [--no-brew]
+  brew bundle (common + profile), stow every package in the stow lists
+  (conflicting files are moved to ~/.dotfiles-backup/<timestamp>/), then mise install.
+EOF
+}
+
+usage() {
+    cat <<EOF
+dot — dotfiles helpers   (repo: $DOTFILES)
+
+Usage: dot <command> [options]
+
+Commands:
+  adopt <path>...   Move config into the repo and link it back
+  remove <pkg>      Stop managing a config (restores real files)
+  apply             Install Brewfile packages and link all configs
+  track             Reconcile installed packages and VS Code extensions with Brewfiles
+  help [command]    Show help
+
+Use git and brew directly for everything else; the brew zsh wrapper keeps
+Brewfiles in sync on install/uninstall.
+EOF
+}
+
+main() {
+    local cmd="${1:-help}"
+    (( $# )) && shift
+    case "$cmd" in
+        adopt)            cmd_adopt "$@" ;;
+        remove|rm)        cmd_remove "$@" ;;
+        apply)            cmd_apply "$@" ;;
+        track)            cmd_track "$@" ;;
+        help|-h|--help)
+            case "${1:-}" in
+                adopt) usage_adopt ;; remove|rm) usage_remove ;; apply) usage_apply ;; track) usage_track ;; *) usage ;;
+            esac ;;
+        *) usage >&2; die "Unknown command: $cmd" ;;
+    esac
+}
+
+main "$@"

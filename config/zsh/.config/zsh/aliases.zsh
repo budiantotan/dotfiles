@@ -1,5 +1,5 @@
-# Reload zsh
-alias reload="source ~/.zshrc"
+# Restart zsh (cleaner than re-sourcing .zshrc)
+alias reload="exec zsh"
 
 # Recursively delete `.DS_Store` files
 alias cleanup="find . -type f -name '*.DS_Store' -ls -delete"
@@ -19,7 +19,6 @@ alias f='open -a Finder ./'
 # Directory
 alias md='mkdir -p'
 alias rd='rmdir'
-alias ~='cd $HOME'
 alias ..='cd ..'
 alias ...='cd ../..'
 alias ....='cd ../../..'
@@ -48,17 +47,15 @@ alias tree='eza --tree'
 
 # Grep
 alias grep='grep --color=auto'
-alias fgrep='fgrep --color=auto'
-alias egrep='egrep --color=auto'
 
 # Git
 alias g='git'
-alias ga='git add'
+# alias ga='git add'  # clashes with forgit, disabled while testing
 alias gaa='git add --all'
 alias gwip='git commit -m "--wip--" --no-verify'
 alias gb='git branch'
-alias gco='git checkout'
-alias gcp='git cherry-pick'
+# alias gco='git checkout'  # clashes with forgit, disabled while testing
+# alias gcp='git cherry-pick'  # clashes with forgit, disabled while testing
 alias gcl='git clone --recurse-submodules'
 alias gc='git commit'
 alias gc!='git commit --amend'
@@ -68,9 +65,9 @@ alias glog='git log --oneline --decorate --graph'
 alias gm='git merge'
 alias gpl='git pull --rebase --autostash'
 alias gp='git push'
-alias grb='git rebase'
-alias grs='git reset'
+# alias grb='git rebase'  # clashes with forgit, disabled while testing
+# alias grs='git reset'  # clashes with forgit, disabled while testing
 alias grss='git reset --soft'
 alias grv='git revert'
 alias gst='git status'
-alias gwt='git worktree'
+# alias gwt='git worktree'  # clashes with forgit, disabled while testing

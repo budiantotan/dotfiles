@@ -1,5 +1,6 @@
 -- Workspace pills: the active workspace is a filled accent pill and workspaces
 -- with windows show the icons of their apps. Empty inactive workspaces are hidden.
+-- Clicking a pill switches to that workspace.
 -- A warning pill is added when OmniWM cannot be queried; the last good pills stay.
 local app_icons = require("theme.app_icons")
 local icons = require("theme.icons")
@@ -146,6 +147,15 @@ local function refresh()
             pending = false
             refresh()
         end
+    end)
+end
+
+-- Click a pill to switch to its workspace; refresh right after for instant feedback
+-- (subscribed here, below refresh, so the handler can call it).
+for i, slot in ipairs(slots) do
+    local name = tostring(i)
+    slot.item:subscribe("mouse.clicked", function()
+        wm.switch(name, refresh)
     end)
 end
 

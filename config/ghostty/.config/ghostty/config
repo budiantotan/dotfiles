@@ -1,0 +1,6 @@
+# Ghostty: https://ghostty.org/docs/config
+theme = Catppuccin Mocha
+font-family = JetBrainsMono Nerd Font Mono
+
+# Left Option sends Alt (fzf Alt-C, Alt-B/Alt-F word jumps); right Option still types ¬ π ø …
+macos-option-as-alt = left

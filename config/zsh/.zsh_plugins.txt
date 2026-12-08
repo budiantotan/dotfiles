@@ -1,3 +1,6 @@
 # Syntax & autosuggestions
 zsh-users/zsh-autosuggestions kind:defer
 zsh-users/zsh-syntax-highlighting kind:defer
+
+# Interactive git with fzf (config: ~/.config/zsh/forgit.zsh)
+wfxr/forgit

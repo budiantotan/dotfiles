@@ -1,0 +1,22 @@
+# Machine-local profile selection (written by install.sh)
+.env
+
+# Private sops repo is cloned here; tracked in its own repository
+/secrets/
+
+# Never commit decrypted material or local overrides
+*.dec
+*.dec.*
+*.local
+!.local/
+.DS_Store
+
+# App-written state inside stow packages (safety net; dot keeps these dirs unfolded)
+config/gh/.config/gh/hosts.yml
+config/colima/.colima/*
+!config/colima/.colima/default/
+config/colima/.colima/default/*
+!config/colima/.colima/default/colima.yaml
+config/karabiner/.config/karabiner/automatic_backups/
+config/lazygit/.config/lazygit/state.yml
+config/btop/.config/btop/btop.log

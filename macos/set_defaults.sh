@@ -3,7 +3,7 @@
 # Inspired from https://mths.be/macos & https://macos-defaults.com
 # Close any open System Preferences panes, to prevent them from overriding
 # settings we’re about to change
-osascript -e 'tell application "System Preferences" to quit'
+osascript -e 'tell application "System Settings" to quit' 2>/dev/null
 
 # Ask for the administrator password upfront
 sudo -v
@@ -46,11 +46,8 @@ defaults write NSGlobalDomain NSDocumentSaveNewDocumentsToCloud -bool false
 defaults write com.apple.finder NewWindowTarget -string "PfDe"
 defaults write com.apple.finder NewWindowTargetPath -string "file://${HOME}/Desktop/"
 
-# Disable Resume system-wide
+# Terminal.app: don't reopen windows from the previous session
 defaults write com.apple.Terminal NSQuitAlwaysKeepsWindows -bool false
-
-# Disable Notification Center and remove the menu bar icon
-launchctl unload -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist 2>/dev/null
 
 # Disable automatic capitalization
 defaults write NSGlobalDomain NSAutomaticCapitalizationEnabled -bool false
@@ -112,8 +109,8 @@ defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
 # Disable the warning when changing a file extension
 defaults write com.apple.finder FXEnableExtensionChangeWarning -bool false
 
-# Displays have different spaces
-defaults write com.apple.spaces "spans-displays" -bool true
+# "Displays have separate Spaces" ON (false = separate). Required by OmniWM; needs log out.
+defaults write com.apple.spaces spans-displays -bool false
 
 ###############################################################################
 # Dock                                                                        #
@@ -140,13 +137,10 @@ defaults write com.apple.dock show-recents -bool false
 # Set Always Auto hide
 defaults write com.apple.dock "autohide" -bool true
 
-# Disable grouping windows by application
-defaults write com.apple.dock "expose-group-apps" -bool false
-
 # Don’t automatically rearrange Spaces based on most recent use
 defaults write com.apple.dock mru-spaces -bool false
 
-# Group apps by window
+# Mission Control: group windows by application
 defaults write com.apple.dock expose-group-apps -bool true
 
 ###############################################################################
@@ -179,6 +173,14 @@ defaults write -g "com.apple.keyboard.fnState" -int 1
 # Keyboard: Enable moving focus with Tab and Shift Tab.
 defaults write NSGlobalDomain AppleKeyboardUIMode -int 2
 
+# Keyboard: fast key repeat (KeyRepeat 2 = 30 ms, InitialKeyRepeat 15 = 225 ms);
+# takes effect after logging out
+defaults write NSGlobalDomain KeyRepeat -int 2
+defaults write NSGlobalDomain InitialKeyRepeat -int 15
+
+# Keyboard: holding a key repeats it instead of showing the accent picker
+defaults write NSGlobalDomain ApplePressAndHoldEnabled -bool false
+
 ###############################################################################
 # Energy configurations                                                       #
 ###############################################################################
@@ -186,7 +188,7 @@ defaults write NSGlobalDomain AppleKeyboardUIMode -int 2
 # Disable machine sleep while charging
 sudo pmset -c displaysleep 0 sleep 0
 
-# Set machine sleep to 5 minutes on battery
+# On battery: display sleeps after 10 minutes, machine after 15
 sudo pmset -b displaysleep 10 sleep 15
 
 ###############################################################################
@@ -250,7 +252,7 @@ defaults write com.apple.SoftwareUpdate CriticalUpdateInstall -int 1
 defaults -currentHost write com.apple.ImageCapture disableHotPlug -bool true
 
 ###############################################################################
-# Window manager (Stage manager)                                                                      #
+# Window manager (Stage manager)                                              #
 ###############################################################################
 
 # Disable desktop click
@@ -275,7 +277,6 @@ for app in \
     "Finder" \
     "Photos" \
     "SystemUIServer" \
-    "Terminal" \
     "WindowManager"; do
     killall "$app" >/dev/null 2>&1 || true
 done

@@ -31,6 +31,16 @@ local QUERY = "{ omniwmctl query workspaces --json | jq -r " ..
                   [[["A", (.workspace | ]] .. NAME .. [[), (.app | ]] .. NAME .. [[)] | @tsv'; }]] ..
                   " 2>/dev/null"
 
+-- Focus workspace `name` on whichever monitor holds it. Async; cb() runs when the
+-- command has finished (the push watcher also reports the change).
+function M.switch(name, cb)
+    shell.run("omniwmctl command switch-workspace anywhere " .. shell.quote(name) .. " >/dev/null 2>&1", function()
+        if cb then
+            cb()
+        end
+    end)
+end
+
 -- cb(state, ok) with state[name] = { occupied = bool, current = bool, apps = { "Safari", ... } }.
 -- ok is false when the query returned nothing (WM restarting, IPC off, ...).
 function M.query(cb)

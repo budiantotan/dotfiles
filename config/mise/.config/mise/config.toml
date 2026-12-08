@@ -1,6 +1,11 @@
-[settings]
-# support .nvmrc
-idiomatic_version_file_enable_tools = ["node"]
+# Global tool versions. Projects override these with their own mise.toml,
+# .nvmrc / .node-version or .python-version.
+[tools]
+node = "lts"
+python = "3.13"
+pnpm = "latest"
+yarn = "4"
 
-# Disable node compile from source
-node.compile = false
+[settings]
+# Respect idiomatic version files (.nvmrc, .node-version, .python-version) in projects
+idiomatic_version_file_enable_tools = ["node", "python"]

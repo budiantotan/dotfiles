@@ -1,0 +1,14 @@
+#!/bin/bash
+# JankyBorders: `borders` runs this file when started without arguments
+# (e.g. via `brew services start borders`). Options: `man borders`.
+# Catppuccin Mocha (docs/theme.md), as 0xAARRGGBB.
+
+options=(
+    style=round
+    width=5.0
+    hidpi=on
+    active_color=0xffcba6f7     # mauve (accent)
+    inactive_color=0xff45475a   # surface1
+)
+
+borders "${options[@]}"
